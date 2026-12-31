@@ -1,0 +1,19 @@
+{
+  "name": "Somnamkam Shop POS",
+  "short_name": "Somnamkam POS",
+  "description": "ระบบ POS มือถือ รับเงิน PromptPay QR พร้อมแจ้งเตือนเสียงภาษาไทย",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
