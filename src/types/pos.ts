@@ -47,9 +47,15 @@ export interface Order {
 export interface VoiceSettings {
   enabled: boolean;
   chimeEnabled: boolean;
-  rate: number; // 0.7 - 1.3
-  pitch: number; // 0.8 - 1.2
-  template: string; // e.g. "ได้รับเงินจำนวน {amount} แล้วค่ะ"
+  rate: number;
+  pitch: number;
+  template: string;
+}
+
+export interface AutoCheckSettings {
+  enabled: boolean;
+  webhookToken: string;
+  autoFullscreenOnQuickTap: boolean;
 }
 
 export interface ShopSettings {
@@ -60,6 +66,7 @@ export interface ShopSettings {
   isDefaultPromptPay: boolean;
   quickAmounts: number[];
   voice: VoiceSettings;
+  autoCheck: AutoCheckSettings;
 }
 
 export interface PosPersistedState {

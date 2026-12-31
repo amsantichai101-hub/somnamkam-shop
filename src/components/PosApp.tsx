@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   CheckCircle2,
@@ -21,8 +21,9 @@ import type {
   Product,
   ShopSettings,
 } from "@/types/pos";
+import type { IncomingPaymentEvent } from "@/lib/payment-queue";
 import { createDefaultState, loadPosState, savePosState } from "@/lib/store";
-import { formatBaht, generateReceiptNo, isSameLocalDay } from "@/lib/pos-utils";
+import { formatBaht, generateReceiptNo } from "@/lib/pos-utils";
 import { announcePayment, unlockAudio } from "@/lib/voice";
 import { QuickChargeTab } from "./QuickChargeTab";
 import { CatalogTab } from "./CatalogTab";
@@ -46,6 +47,11 @@ interface ToastBanner {
   subtitle: string;
 }
 
+interface PaidFlash {
+  amount: number;
+  subtitle: string;
+}
+
 const NAV_ITEMS: { id: PosTab; label: string; icon: typeof QrCode }[] = [
   { id: "charge", label: "รับเงิน", icon: QrCode },
   { id: "catalog", label: "ขายสินค้า", icon: ShoppingBag },
@@ -64,10 +70,21 @@ export function PosApp() {
   const [quickResetSignal, setQuickResetSignal] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<ToastBanner | null>(null);
+  const [paidFlash, setPaidFlash] = useState<PaidFlash | null>(null);
+
+  const processedEventIdsRef = useRef<Set<string>>(new Set());
+  const lastPollSinceRef = useRef<string>(new Date(Date.now() - 5_000).toISOString());
 
   useEffect(() => {
     setState(loadPosState());
     setHydrated(true);
+
+    // Support PWA shortcut ?tab=...
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab") as PosTab | null;
+    if (tabParam && NAV_ITEMS.some((i) => i.id === tabParam)) {
+      setActiveTab(tabParam);
+    }
   }, []);
 
   useEffect(() => {
@@ -90,20 +107,15 @@ export function PosApp() {
     setToast({ id, title, subtitle });
     window.setTimeout(() => {
       setToast((curr) => (curr?.id === id ? null : curr));
-    }, 3600);
+    }, 3400);
   }, []);
 
-  const todayStats = useMemo(() => {
-    const todayCompleted = state.orders.filter(
-      (o) => o.status === "completed" && isSameLocalDay(o.createdAt),
-    );
-    const total = todayCompleted.reduce((sum, o) => sum + o.total, 0);
-    return {
-      total,
-      count: todayCompleted.length,
-      latestOrder: todayCompleted[0] ?? null,
-    };
-  }, [state.orders]);
+  const triggerPaidFlash = useCallback((amount: number, subtitle: string) => {
+    setPaidFlash({ amount, subtitle });
+    window.setTimeout(() => {
+      setPaidFlash(null);
+    }, 2800);
+  }, []);
 
   const recordOrder = useCallback(
     (params: {
@@ -111,11 +123,21 @@ export function PosApp() {
       items: OrderItem[];
       paymentMethod: PaymentMethod;
       note?: string;
-      source: "quick" | "catalog";
+      source: "quick" | "catalog" | "webhook";
       cashReceived?: number;
       changeAmount?: number;
+      flashLabel?: string;
     }) => {
-      const { amount, items, paymentMethod, note, source, cashReceived, changeAmount } = params;
+      const {
+        amount,
+        items,
+        paymentMethod,
+        note,
+        source,
+        cashReceived,
+        changeAmount,
+        flashLabel,
+      } = params;
       if (amount <= 0) return;
 
       unlockAudio();
@@ -137,7 +159,6 @@ export function PosApp() {
           createdAt: new Date().toISOString(),
         };
 
-        // Deduct stock for catalog items
         const nextProducts = prev.products.map((p) => {
           const soldQty = items
             .filter((i) => i.productId === p.id)
@@ -153,17 +174,89 @@ export function PosApp() {
         };
       });
 
-      showToast(
-        `รับเงินแล้ว ฿${formatBaht(amount)} (${
-          paymentMethod === "promptpay" ? "PromptPay" : "เงินสด"
-        })`,
-        state.settings.voice.enabled
-          ? `🔊 ${announcement.text}`
-          : "บันทึกใบเสร็จเรียบร้อยแล้ว",
+      triggerPaidFlash(
+        amount,
+        flashLabel ??
+          (state.settings.voice.enabled
+            ? announcement.text
+            : paymentMethod === "promptpay"
+              ? "รับชำระผ่านพร้อมเพย์เรียบร้อย"
+              : "รับชำระเงินสดเรียบร้อย"),
       );
     },
-    [state.settings.voice, showToast],
+    [state.settings.voice, triggerPaidFlash],
   );
+
+  // Real-time automatic bank payment polling via Webhook Queue
+  useEffect(() => {
+    if (!hydrated) return;
+    const { enabled, webhookToken } = state.settings.autoCheck;
+    if (!enabled || !webhookToken || webhookToken.length < 6) return;
+
+    let cancelled = false;
+
+    const pollPending = async () => {
+      if (cancelled || document.visibilityState === "hidden") return;
+      try {
+        const url = `/api/payments/pending?token=${encodeURIComponent(
+          webhookToken,
+        )}&since=${encodeURIComponent(lastPollSinceRef.current)}`;
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
+
+        const data = (await res.json()) as {
+          ok?: boolean;
+          events?: IncomingPaymentEvent[];
+          serverTime?: string;
+        };
+
+        if (data.events && data.events.length > 0) {
+          for (const ev of data.events) {
+            if (processedEventIdsRef.current.has(ev.id)) continue;
+            processedEventIdsRef.current.add(ev.id);
+
+            recordOrder({
+              amount: ev.amount,
+              items: [
+                {
+                  productId: null,
+                  name: `เงินเข้าอัตโนมัติ (${ev.bank})`,
+                  unitPrice: ev.amount,
+                  quantity: 1,
+                  subtotal: ev.amount,
+                },
+              ],
+              paymentMethod: "promptpay",
+              note: ev.reference || ev.bank,
+              source: "webhook",
+              flashLabel: `เงินเข้าอัตโนมัติ • ${ev.bank}`,
+            });
+
+            setQrCheckout(null);
+            setQuickResetSignal((n) => n + 1);
+          }
+        }
+
+        if (data.serverTime) {
+          const safeOverlap = new Date(
+            new Date(data.serverTime).getTime() - 2000,
+          ).toISOString();
+          lastPollSinceRef.current = safeOverlap;
+        }
+      } catch {
+        // Ignore transient network drops at outdoor markets
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollPending();
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hydrated, state.settings.autoCheck, recordOrder]);
 
   const handleQuickPromptPay = (amount: number, note: string) => {
     recordOrder({
@@ -171,7 +264,7 @@ export function PosApp() {
       items: [
         {
           productId: null,
-          name: note || "รับชำระด่วน",
+          name: note || "รับชำระหน้าร้าน",
           unitPrice: amount,
           quantity: 1,
           subtotal: amount,
@@ -191,7 +284,7 @@ export function PosApp() {
           ? [
               {
                 productId: null,
-                name: note || "รับชำระด่วน",
+                name: note || "รับชำระหน้าร้าน",
                 unitPrice: amount,
                 quantity: 1,
                 subtotal: amount,
@@ -210,7 +303,7 @@ export function PosApp() {
       items: [
         {
           productId: null,
-          name: note || "รับชำระด่วน",
+          name: note || "รับชำระหน้าร้าน",
           unitPrice: amount,
           quantity: 1,
           subtotal: amount,
@@ -223,19 +316,16 @@ export function PosApp() {
 
   const handleToggleVoice = () => {
     unlockAudio();
-    setState((prev) => {
-      const nextEnabled = !prev.settings.voice.enabled;
-      return {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          voice: {
-            ...prev.settings.voice,
-            enabled: nextEnabled,
-          },
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        voice: {
+          ...prev.settings.voice,
+          enabled: !prev.settings.voice.enabled,
         },
-      };
-    });
+      },
+    }));
   };
 
   const handleReplayVoice = (amount: number) => {
@@ -245,6 +335,35 @@ export function PosApp() {
       enabled: true,
     });
     showToast("กำลังอ่านยอดรับเงิน", `🔊 ${res.text}`);
+  };
+
+  const handleSimulateAutoWebhook = async (token: string, amount: number) => {
+    unlockAudio();
+    // Ensure settings use this token and autoCheck is enabled so poller catches it
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        autoCheck: {
+          ...prev.settings.autoCheck,
+          enabled: true,
+          webhookToken: token,
+        },
+      },
+    }));
+
+    setSettingsOpen(false);
+    setActiveTab("charge");
+
+    await fetch("/api/payments/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token,
+        app: "K PLUS",
+        rawText: `เงินเข้าบัญชี xxx-x-x1234-x จำนวน ${amount.toFixed(2)} บาท`,
+      }),
+    });
   };
 
   const handleVoidOrder = (orderId: string) => {
@@ -309,20 +428,25 @@ export function PosApp() {
 
   return (
     <div className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-slate-50 shadow-xl sm:border-x sm:border-slate-200">
-      {/* Top Compact Header */}
+      {/* Clean Customer-Safe Header (No sales totals or bill counts exposed!) */}
       <header className="safe-pt sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/80 bg-white/95 px-3.5 pb-2.5 backdrop-blur-md">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icon-192.png"
+            alt={state.settings.shopName}
+            className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
+          />
+          <div className="min-w-0">
             <h1 className="truncate text-base font-bold tracking-tight text-slate-900">
               {state.settings.shopName}
             </h1>
-            <span className="tabular-nums shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-              วันนี้ ฿{formatBaht(todayStats.total)}
-            </span>
+            <p className="truncate text-[11px] text-slate-400">
+              {activeTab === "charge"
+                ? "รับชำระเงินหน้าร้าน"
+                : state.settings.branchName}
+            </p>
           </div>
-          <p className="text-[11px] text-slate-400">
-            {state.settings.branchName} • {todayStats.count} บิลวันนี้
-          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -359,6 +483,28 @@ export function PosApp() {
         </div>
       </header>
 
+      {/* Full-Screen Payment Confirmed Flash Overlay (Customer + Vendor visual confirmation) */}
+      {paidFlash && (
+        <button
+          type="button"
+          onClick={() => setPaidFlash(null)}
+          aria-label="ปิดหน้าจอยืนยันรับเงิน"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-emerald-600/95 px-6 text-center text-white backdrop-blur-sm"
+        >
+          <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-white/20">
+            <CheckCircle2 className="h-12 w-12 text-white" />
+          </div>
+          <p className="text-lg font-semibold text-emerald-100">รับเงินเรียบร้อยแล้ว</p>
+          <p className="tabular-nums mt-1 text-5xl font-bold">
+            ฿{formatBaht(paidFlash.amount)}
+          </p>
+          <p className="mt-3 max-w-xs rounded-full bg-white/15 px-4 py-1.5 text-sm font-medium text-white">
+            {paidFlash.subtitle}
+          </p>
+          <p className="mt-6 text-xs text-emerald-100/80">แตะเพื่อปิด</p>
+        </button>
+      )}
+
       {/* Toast Notification Banner */}
       {toast && (
         <div
@@ -380,12 +526,10 @@ export function PosApp() {
         {activeTab === "charge" && (
           <QuickChargeTab
             settings={state.settings}
-            latestOrder={todayStats.latestOrder}
             resetSignal={quickResetSignal}
             onConfirmPromptPay={handleQuickPromptPay}
             onOpenFullQr={handleOpenQuickQr}
             onOpenCash={handleOpenQuickCash}
-            onReplayVoice={handleReplayVoice}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
@@ -483,10 +627,6 @@ export function PosApp() {
               }
             : undefined
         }
-        onTestVoice={(amt) => {
-          unlockAudio();
-          announcePayment(amt, { ...state.settings.voice, enabled: true });
-        }}
       />
 
       <CashCheckoutModal
@@ -522,6 +662,7 @@ export function PosApp() {
           const res = announcePayment(amt, voiceOverride);
           showToast("ทดสอบเสียงแจ้งเตือน", `🔊 ${res.text}`);
         }}
+        onSimulateAutoWebhook={handleSimulateAutoWebhook}
         onImportState={(imported) => {
           setState(imported);
           showToast("นำเข้าข้อมูลสำเร็จ", "โหลดรายการสินค้าและประวัติการขายแล้ว");

@@ -1,10 +1,9 @@
 "use client";
 
-import { Banknote, CheckCircle2, Volume2, X } from "lucide-react";
+import { Banknote, CheckCircle2, Radio, X } from "lucide-react";
 import type { OrderItem, ShopSettings } from "@/types/pos";
 import { PromptPayQr } from "./PromptPayQr";
 import { formatBaht } from "@/lib/pos-utils";
-import { buildPaymentSpeechText } from "@/lib/voice";
 
 interface CustomerQrModalProps {
   open: boolean;
@@ -15,7 +14,6 @@ interface CustomerQrModalProps {
   onClose: () => void;
   onConfirmPaid: () => void;
   onSwitchToCash?: () => void;
-  onTestVoice: (amount: number) => void;
 }
 
 export function CustomerQrModal({
@@ -27,25 +25,26 @@ export function CustomerQrModal({
   onClose,
   onConfirmPaid,
   onSwitchToCash,
-  onTestVoice,
 }: CustomerQrModalProps) {
   if (!open) return null;
 
-  const speechPreview = amount > 0 ? buildPaymentSpeechText(amount, settings.voice.template) : "";
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm sm:items-center"
       role="dialog"
       aria-modal="true"
       aria-label="หน้าจอสแกน QR PromptPay"
     >
-      <div className="safe-pb flex max-h-[95dvh] w-full max-w-[460px] flex-col overflow-y-auto rounded-t-3xl bg-slate-50 p-4 shadow-2xl sm:rounded-3xl">
+      <div className="safe-pb flex max-h-[96dvh] w-full max-w-[460px] flex-col overflow-y-auto rounded-t-3xl bg-slate-50 p-4 shadow-2xl sm:rounded-3xl">
         <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">สแกนเพื่อชำระเงิน</h2>
-            <p className="text-xs text-slate-500">หันหน้าจอให้ลูกค้าสแกนผ่านแอปธนาคาร</p>
-          </div>
+          {settings.autoCheck.enabled ? (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+              <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-600" />
+              <span>กำลังเช็คยอดเงินเข้าอัตโนมัติ...</span>
+            </div>
+          ) : (
+            <p className="text-sm font-bold text-slate-800">สแกนเพื่อชำระเงิน</p>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -66,7 +65,7 @@ export function CustomerQrModal({
 
         {items && items.length > 0 && (
           <div className="mt-3 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
-            <p className="mb-1 font-semibold text-slate-700">รายการสินค้า ({items.length})</p>
+            <p className="mb-1 font-semibold text-slate-700">รายการ ({items.length})</p>
             <div className="max-h-24 space-y-1 overflow-y-auto text-slate-600">
               {items.map((item, idx) => (
                 <div key={`${item.name}-${idx}`} className="flex justify-between">
@@ -84,22 +83,6 @@ export function CustomerQrModal({
           <p className="mt-2 rounded-xl bg-amber-50 px-3 py-1.5 text-center text-xs text-amber-800">
             หมายเหตุ: {note}
           </p>
-        )}
-
-        {amount > 0 && settings.voice.enabled && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl bg-emerald-50/80 px-3.5 py-2 text-xs text-emerald-800">
-            <div className="flex min-w-0 items-center gap-2">
-              <Volume2 className="h-4 w-4 shrink-0 text-emerald-600" />
-              <span className="truncate">&ldquo;{speechPreview}&rdquo;</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onTestVoice(amount)}
-              className="shrink-0 rounded-lg bg-white px-2.5 py-1 font-semibold text-emerald-700 shadow-sm active:scale-95"
-            >
-              ลองฟัง
-            </button>
-          </div>
         )}
 
         <div className="mt-4 flex flex-col gap-2">

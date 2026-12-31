@@ -15,7 +15,7 @@ interface PromptPayQrProps {
   amount: number;
   shopName?: string;
   accountName?: string;
-  variant?: "compact" | "full";
+  variant?: "compact" | "market" | "full";
   onClick?: () => void;
 }
 
@@ -41,7 +41,7 @@ export function PromptPayQr({
 
     try {
       const payload = generatePromptPayPayload(promptPayId, amount > 0 ? amount : undefined);
-      const qrWidth = variant === "full" ? 440 : 240;
+      const qrWidth = variant === "full" ? 480 : variant === "market" ? 320 : 240;
       QRCode.toDataURL(payload, {
         width: qrWidth,
         margin: 1,
@@ -72,7 +72,8 @@ export function PromptPayQr({
     };
   }, [promptPayId, amount, variant]);
 
-  if (variant === "compact") {
+  if (variant === "compact" || variant === "market") {
+    const sizeClass = variant === "market" ? "h-[152px] w-[152px]" : "h-[116px] w-[116px]";
     return (
       <button
         type="button"
@@ -85,7 +86,7 @@ export function PromptPayQr({
             THAI QR • PROMPTPAY
           </span>
         </div>
-        <div className="flex h-[116px] w-[116px] items-center justify-center bg-white p-1.5">
+        <div className={`flex ${sizeClass} items-center justify-center bg-white p-1.5`}>
           {error ? (
             <div className="flex flex-col items-center text-center text-[10px] text-rose-500">
               <QrCode className="mb-1 h-6 w-6 opacity-50" />
@@ -99,11 +100,11 @@ export function PromptPayQr({
               className="h-full w-full object-contain"
             />
           ) : (
-            <div className="h-20 w-20 animate-pulse rounded-lg bg-slate-100" />
+            <div className="h-28 w-28 animate-pulse rounded-lg bg-slate-100" />
           )}
         </div>
-        <div className="w-full border-t border-slate-100 bg-slate-50 px-2 py-1 text-center text-[10px] font-medium text-slate-600 group-hover:text-emerald-700">
-          {amount > 0 ? "แตะขยาย QR" : "QR รับเงิน"}
+        <div className="w-full border-t border-slate-100 bg-slate-50 px-2 py-1 text-center text-[10px] font-semibold text-slate-600 group-hover:text-emerald-700">
+          แตะขยายเต็มจอ
         </div>
       </button>
     );
@@ -115,14 +116,14 @@ export function PromptPayQr({
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-200">
           THAI QR PAYMENT
         </p>
-        <p className="mt-0.5 text-base font-bold">พร้อมเพย์ (PromptPay)</p>
+        <p className="mt-0.5 text-base font-bold">สแกนชำระเงินผ่านพร้อมเพย์</p>
       </div>
 
       <div className="flex flex-col items-center px-5 py-5">
         {amount > 0 ? (
-          <div className="mb-3 rounded-2xl bg-emerald-50 px-5 py-2 text-center">
-            <p className="text-xs font-medium text-emerald-700">ยอดที่ต้องชำระ</p>
-            <p className="tabular-nums text-3xl font-bold text-emerald-700">
+          <div className="mb-3 rounded-2xl bg-emerald-50 px-6 py-2.5 text-center">
+            <p className="text-xs font-semibold text-emerald-700">ยอดชำระ</p>
+            <p className="tabular-nums text-4xl font-bold text-emerald-700">
               ฿{formatBaht(amount, { showDecimals: amount % 1 !== 0 })}
             </p>
           </div>
@@ -132,7 +133,7 @@ export function PromptPayQr({
           </div>
         )}
 
-        <div className="relative flex h-[236px] w-[236px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-2.5 shadow-inner">
+        <div className="relative flex h-[256px] w-[256px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-2.5 shadow-inner">
           {error ? (
             <div className="p-4 text-center text-sm text-rose-600">{error}</div>
           ) : dataUrl ? (
@@ -143,13 +144,21 @@ export function PromptPayQr({
               className="h-full w-full object-contain"
             />
           ) : (
-            <div className="h-44 w-44 animate-pulse rounded-xl bg-slate-100" />
+            <div className="h-48 w-48 animate-pulse rounded-xl bg-slate-100" />
           )}
         </div>
 
-        <div className="mt-4 text-center">
-          {shopName && <p className="text-base font-bold text-slate-900">{shopName}</p>}
-          {accountName && <p className="text-xs text-slate-500">{accountName}</p>}
+        <div className="mt-4 flex flex-col items-center text-center">
+          <div className="flex items-center gap-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icon-192.png"
+              alt={shopName || "Somnamkam Shop"}
+              className="h-6 w-6 rounded-md object-cover"
+            />
+            {shopName && <p className="text-base font-bold text-slate-900">{shopName}</p>}
+          </div>
+          {accountName && <p className="mt-0.5 text-xs text-slate-500">{accountName}</p>}
           <p className="mt-1 tabular-nums text-xs font-medium text-slate-400">
             พร้อมเพย์: {maskPromptPayDisplay(promptPayId)}
           </p>

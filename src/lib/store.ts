@@ -1,9 +1,19 @@
 import type { PosPersistedState, Product, ShopSettings } from "@/types/pos";
 
 export const STORAGE_KEY = "somnamkam_pos_state_v1";
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export const DEFAULT_CATEGORIES = ["เครื่องดื่ม", "อาหาร", "ขนม", "อื่นๆ"];
+export const DEFAULT_QUICK_AMOUNTS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+export function generateWebhookToken(): string {
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  let suffix = "";
+  for (let i = 0; i < 10; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `snk-${suffix}`;
+}
 
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: "Somnamkam Shop",
@@ -11,13 +21,18 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   promptPayId: "0812345678",
   promptPayName: "สมน้ำคำ ช็อป (ตัวอย่าง)",
   isDefaultPromptPay: true,
-  quickAmounts: [20, 50, 100, 500],
+  quickAmounts: DEFAULT_QUICK_AMOUNTS,
   voice: {
     enabled: true,
     chimeEnabled: true,
     rate: 1.0,
     pitch: 1.0,
     template: "ได้รับเงินจำนวน {amount} แล้วค่ะ",
+  },
+  autoCheck: {
+    enabled: true,
+    webhookToken: "snk-demo-channel",
+    autoFullscreenOnQuickTap: false,
   },
 };
 
@@ -118,7 +133,8 @@ export function createDefaultState(): PosPersistedState {
     settings: {
       ...DEFAULT_SETTINGS,
       voice: { ...DEFAULT_SETTINGS.voice },
-      quickAmounts: [...DEFAULT_SETTINGS.quickAmounts],
+      autoCheck: { ...DEFAULT_SETTINGS.autoCheck },
+      quickAmounts: [...DEFAULT_QUICK_AMOUNTS],
     },
     products: DEFAULT_PRODUCTS.map((p) => ({ ...p })),
     orders: [],
@@ -132,9 +148,26 @@ export function loadPosState(): PosPersistedState {
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
+    if (!raw) {
+      const fresh = createDefaultState();
+      fresh.settings.autoCheck.webhookToken = generateWebhookToken();
+      return fresh;
+    }
+
     const parsed = JSON.parse(raw) as Partial<PosPersistedState>;
     const fallback = createDefaultState();
+    const prevVersion = typeof parsed.version === "number" ? parsed.version : 1;
+
+    // Upgrade v1 quickAmounts ([20,50,100,500]) to market-mode 10..100 step 10
+    const upgradedQuickAmounts =
+      prevVersion < 2
+        ? [...DEFAULT_QUICK_AMOUNTS]
+        : Array.isArray(parsed.settings?.quickAmounts) &&
+            parsed.settings.quickAmounts.length > 0
+          ? parsed.settings.quickAmounts
+          : [...DEFAULT_QUICK_AMOUNTS];
+
+    const existingToken = parsed.settings?.autoCheck?.webhookToken?.trim();
 
     return {
       version: CURRENT_SCHEMA_VERSION,
@@ -145,16 +178,20 @@ export function loadPosState(): PosPersistedState {
           ...fallback.settings.voice,
           ...(parsed.settings?.voice ?? {}),
         },
-        quickAmounts:
-          Array.isArray(parsed.settings?.quickAmounts) && parsed.settings.quickAmounts.length > 0
-            ? parsed.settings.quickAmounts
-            : fallback.settings.quickAmounts,
+        autoCheck: {
+          ...fallback.settings.autoCheck,
+          ...(parsed.settings?.autoCheck ?? {}),
+          webhookToken: existingToken || generateWebhookToken(),
+        },
+        quickAmounts: upgradedQuickAmounts,
       },
       products: Array.isArray(parsed.products) ? parsed.products : fallback.products,
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     };
   } catch {
-    return createDefaultState();
+    const fresh = createDefaultState();
+    fresh.settings.autoCheck.webhookToken = generateWebhookToken();
+    return fresh;
   }
 }
 
